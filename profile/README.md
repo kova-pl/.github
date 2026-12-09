@@ -1,4 +1,4 @@
-# Kova (`kova-pl`)
+# Kova
 
 **The systems language designed for agents — explicit, deterministic, native-fast.**
 
@@ -22,4 +22,4 @@ Kova is a self-hosted systems programming language featuring Mutable Value Seman
 
 ## License
 
-Unless otherwise noted, repositories under `kova-pl` are dual-licensed under **Apache-2.0 OR MIT**.
+All repositories under `kova-pl` are dual-licensed under **Apache-2.0 OR MIT**.
