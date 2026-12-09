@@ -1,0 +1,97 @@
+name: Governance Gate
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  governance-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /LICENSE
+            /LICENSE-APACHE
+            /LICENSE-MIT
+            /AGENTS.md
+
+      - name: Verify licenses and governance instructions
+        shell: bash
+        run: |
+          set -euo pipefail
+          for file in LICENSE LICENSE-APACHE LICENSE-MIT AGENTS.md; do
+            if [[ ! -f "$file" ]]; then
+              echo "::error file=$file::Missing required root file"
+              exit 1
+            fi
+          done
+
+          python3 - <<'PY'
+          from pathlib import Path
+
+          block = """<!-- BEGIN KOVA-ORG-GOVERNANCE v1 -->
+          ## Org Governance & Contribution Contract
+          - **License**: Outbound `Apache-2.0 OR MIT` (inbound `Apache-2.0 AND MIT`); brand assets excluded (`TRADEMARK.md`).
+          - **IP Hygiene**: Never copy confidential, proprietary, or incompatible copyleft (GPL/AGPL/LGPL/MPL) code; identify permissive third-party material before merge.
+          - **Accountability & Provenance**: Every PR requires an accountable human submitter/reviewer before merge. Never emit `Signed-off-by:` for any `[bot]` or model; record agent tooling via `Co-authored-by: <agent>[bot] <...>` or `Assisted-by: <tool>`.
+          - **Canonical Policy**: https://github.com/kova-pl/.github (`GOVERNANCE.md`, `AI_POLICY.md`, `CONTRIBUTING.md`, `TRADEMARK.md`).
+          <!-- END KOVA-ORG-GOVERNANCE v1 -->"""
+
+          agents = Path("AGENTS.md").read_text(encoding="utf-8")
+          begin, *_, end = block.splitlines()
+          if (
+              f"\n{block}\n" not in f"\n{agents}\n"
+              or agents.splitlines().count(begin) != 1
+              or agents.splitlines().count(end) != 1
+          ):
+              raise SystemExit("::error file=AGENTS.md::Expected one canonical Kova governance block")
+          PY
+
+      - name: Check PR commits for automated sign-offs
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          # Retrieve commit history for the event range without downloading old trees or blobs.
+          fetch_options=(--no-tags --filter=tree:0)
+          if [[ "$(git rev-parse --is-shallow-repository)" == true ]]; then
+            fetch_options+=(--unshallow)
+          fi
+          git fetch "${fetch_options[@]}" origin "$PR_BASE_SHA" "$PR_HEAD_SHA"
+
+          python3 - <<'PY'
+          import os
+          import re
+          import subprocess
+
+          automated_identity = re.compile(
+              r"\[bot\]|\b(?:chatgpt|openai|codex|copilot|gemini|deepseek|"
+              r"claude[- _]+(?:code|opus|sonnet|haiku)|"
+              r"(?:gpt|llama)[- _]*\d|"
+              r"(?:claude|anthropic)(?=\s*<|@))\b",
+              re.IGNORECASE,
+          )
+          commit_range = f"{os.environ['PR_BASE_SHA']}..{os.environ['PR_HEAD_SHA']}"
+          trailers = subprocess.check_output(
+              ["git", "log", "--format=%H%x00%(trailers:key=Signed-off-by,valueonly,unfold)%x00", commit_range, "--"],
+              encoding="utf-8",
+              errors="replace",
+          )
+
+          rejected = []
+          fields = trailers.split("\0")
+          for sha, signoffs in zip(fields[::2], fields[1::2]):
+              if automated_identity.search(signoffs):
+                  rejected.append(sha.strip())
+
+          for sha in rejected:
+              print(f"::error::Commit {sha} has an automated Signed-off-by trailer")
+          raise SystemExit(bool(rejected))
+          PY

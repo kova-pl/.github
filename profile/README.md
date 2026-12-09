@@ -20,6 +20,6 @@ Kova is a self-hosted systems programming language featuring Mutable Value Seman
 | [`kova-pl/driver-tck`](https://github.com/kova-pl/driver-tck) | Wire-protocol and database driver Technology Compatibility Kit (TCK) |
 | [`kova-pl/kova-validation`](https://github.com/kova-pl/kova-validation) | Independent black-box semantic oracle and toolchain capability validation |
 
-## License
+## Governance & Licensing
 
-All repositories under `kova-pl` are dual-licensed under **Apache-2.0 OR MIT**.
+Original Kova code and documentation are available under **Apache-2.0 OR MIT**. See the [governance](https://github.com/kova-pl/.github/blob/main/GOVERNANCE.md), [contribution guide](https://github.com/kova-pl/.github/blob/main/CONTRIBUTING.md), [AI policy](https://github.com/kova-pl/.github/blob/main/AI_POLICY.md), and [trademark policy](https://github.com/kova-pl/.github/blob/main/TRADEMARK.md).
