@@ -1,0 +1,13 @@
+name: Self Governance
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  governance:
+    uses: ./.github/workflows/governance-gate.yml

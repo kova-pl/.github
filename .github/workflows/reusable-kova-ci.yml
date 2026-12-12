@@ -1,0 +1,96 @@
+name: Reusable Kova CI
+
+on:
+  workflow_call:
+    inputs:
+      kova-version:
+        description: Kova version to install
+        type: string
+        default: latest
+      setup-kova-ref:
+        description: setup-kova commit SHA or trusted ref
+        type: string
+        default: 609147f4182393129550e65cbfb1f57b1d719ffc
+      test-command:
+        description: Executable and arguments that run tests and write JUnit XML to KOVA_TEST_REPORT (no shell syntax)
+        type: string
+        required: true
+      test-report:
+        description: Repository-relative path for the JUnit XML report
+        type: string
+        default: test-results.xml
+
+permissions:
+  contents: read
+
+jobs:
+  governance:
+    uses: kova-pl/.github/.github/workflows/governance-gate.yml@main
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
+      - name: Check out setup-kova
+        uses: actions/checkout@9f698171ed81b15d1823a05fc7211befd50c8ae0 # v6.0.3
+        with:
+          repository: kova-pl/setup-kova
+          ref: ${{ inputs.setup-kova-ref }}
+          path: .ci/setup-kova
+      - name: Install Kova
+        uses: ./.ci/setup-kova
+        with:
+          version: ${{ inputs.kova-version }}
+      - name: Run tests and verify results
+        shell: bash
+        env:
+          TEST_COMMAND: ${{ inputs.test-command }}
+          TEST_REPORT: ${{ inputs.test-report }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          import shlex
+          import subprocess
+          import sys
+          import xml.etree.ElementTree as ET
+
+          root = Path(os.environ['GITHUB_WORKSPACE']).resolve()
+          report_input = Path(os.environ['TEST_REPORT'])
+          report = (root / report_input).resolve()
+          if report_input.is_absolute() or report == root or not report.is_relative_to(root):
+              sys.exit('::error::test-report must be a file inside the repository')
+          command = os.environ['TEST_COMMAND']
+          try:
+              args = shlex.split(command)
+          except ValueError as exc:
+              sys.exit(f'::error::Invalid test-command: {exc}')
+          if (not args or any(c in command for c in '|;&<>\n\r`$')
+                  or Path(args[0]).name in {'sh', 'bash', 'dash', 'zsh', 'fish'}):
+              sys.exit('::error::test-command must be a non-empty executable and arguments without shell syntax')
+          report.unlink(missing_ok=True)
+          report.parent.mkdir(parents=True, exist_ok=True)
+          env = dict(os.environ, KOVA_TEST_REPORT=str(report))
+          try:
+              subprocess.run(args, cwd=root, env=env, check=True)
+              tree = ET.parse(report)
+          except (OSError, subprocess.CalledProcessError, ET.ParseError) as exc:
+              sys.exit(f'::error::Test execution or JUnit report failed: {exc}')
+          if tree.getroot().tag not in {'testsuite', 'testsuites'}:
+              sys.exit('::error::Expected a JUnit testsuite or testsuites root')
+          for suite in tree.iter('testsuite'):
+              for field in ('failures', 'errors', 'skipped'):
+                  value = suite.get(field, '0')
+                  if not value.isdecimal() or int(value) != 0:
+                      sys.exit(f'::error::JUnit suite reports invalid or nonzero {field}')
+              if any(suite.find(tag) is not None for tag in ('failure', 'error', 'skipped')):
+                  sys.exit('::error::JUnit suite contains skipped or failed tests')
+          cases = list(tree.iter('testcase'))
+          if not cases:
+              sys.exit('::error::JUnit report contains no test cases')
+          if any(case.find(tag) is not None for case in cases for tag in ('skipped', 'failure', 'error')):
+              sys.exit('::error::JUnit report contains skipped or failed tests')
+          print(f'Validated {len(cases)} executed test case(s).')
+          PY
