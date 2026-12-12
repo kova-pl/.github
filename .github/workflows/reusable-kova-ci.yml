@@ -78,6 +78,15 @@ jobs:
               tree = ET.parse(report)
           except (OSError, subprocess.CalledProcessError, ET.ParseError) as exc:
               sys.exit(f'::error::Test execution or JUnit report failed: {exc}')
+          if tree.getroot().tag not in {'testsuite', 'testsuites'}:
+              sys.exit('::error::Expected a JUnit testsuite or testsuites root')
+          for suite in tree.iter('testsuite'):
+              for field in ('failures', 'errors', 'skipped'):
+                  value = suite.get(field, '0')
+                  if not value.isdecimal() or int(value) != 0:
+                      sys.exit(f'::error::JUnit suite reports invalid or nonzero {field}')
+              if any(suite.find(tag) is not None for tag in ('failure', 'error', 'skipped')):
+                  sys.exit('::error::JUnit suite contains skipped or failed tests')
           cases = list(tree.iter('testcase'))
           if not cases:
               sys.exit('::error::JUnit report contains no test cases')
